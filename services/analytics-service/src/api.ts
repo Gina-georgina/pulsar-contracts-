@@ -295,8 +295,16 @@ export function createAnalyticsRouter(databaseUrl: string): express.Router {
     const params: Array<string> = [start, end];
 
     if (merchant_id) {
+      const merchantId = String(merchant_id);
+      const { rows: merchantRows } = await db.query(
+        "SELECT 1 FROM merchants WHERE id = $1 LIMIT 1",
+        [merchantId]
+      );
+      if (merchantRows.length === 0) {
+        throw new ApiError(404, "MerchantNotFound", `Merchant ${merchantId} not found`);
+      }
       query += ` AND merchant_id = $3`;
-      params.push(String(merchant_id));
+      params.push(merchantId);
     }
 
     query += ` GROUP BY 1 ORDER BY 1`;

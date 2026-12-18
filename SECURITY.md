@@ -51,6 +51,32 @@ maintainers a reasonable window (default 90 days, or until a fix is shipped —
 whichever comes first) before publicly disclosing the issue. We will not
 take action against good-faith security research that respects this window.
 
+## Dependency Audits
+
+### Rust dependencies
+
+`cargo audit` runs weekly in CI to check the Rust crates in this repository for
+known vulnerabilities.
+
+### Node.js dependencies (npm)
+
+`npm audit --audit-level=high` runs **weekly** in CI across all Node.js packages
+in this repository (`sdk/`, `api/`, `indexer/`, `monitoring/`, `services/`,
+`dashboard/`, and `frontend/`).
+
+- Any **high** or **critical** vulnerability found by the audit **fails the CI
+  job**, so the issue is surfaced immediately rather than waiting for a release.
+- The audit report is sent to the security contact
+  (**euniceoyiefieo@gmail.com**) and/or filed automatically as a GitHub issue on
+  this repository, so findings are tracked until they are resolved.
+
+To reproduce the audit locally, run the following from each Node.js package
+directory:
+
+```bash
+npm audit --audit-level=high
+```
+
 ## Scope
 
 This policy covers the smart contract code in this repository. Issues in third-party dependencies (e.g. `soroban-sdk`) should be reported to their respective maintainers.

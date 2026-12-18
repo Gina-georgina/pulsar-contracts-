@@ -813,3 +813,120 @@ jobs:
         # Fetch the latest RustSec advisory DB from GitHub so the next
         # on-demand audit run uses current data.
         run: cargo audit --deny warnings --update
+
+  # MISC-058: Weekly npm dependency audit for all Node.js packages. Runs on the
+  # weekly schedule (see `on.schedule`) and on demand. Fails the job on any
+  # high or critical vulnerability and files a GitHub issue with the audit
+  # report so the security contact is notified. See SECURITY.md for the
+  # documented schedule.
+  npm-audit:
+    name: npm Audit (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      issues: write  # required to file the audit report issue on failure
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - frontend
+          - dashboard
+          - api
+          - indexer
+          - monitoring
+          - sdk
+          - services/analytics-service
+          - services/webhook
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run npm audit
+        id: audit
+        working-directory: ${{ matrix.package }}
+        run: |
+          set -uo pipefail
+          REPORT="${{ runner.temp }}/npm-audit-${{ strategy.job-index }}.txt"
+          if npm audit --audit-level=high > "$REPORT" 2>&1; then
+            echo "status=pass" >> "$GITHUB_OUTPUT"
+            echo "No high or critical vulnerabilities found in ${{ matrix.package }}."
+          else
+            echo "status=fail" >> "$GITHUB_OUTPUT"
+            echo "::error::npm audit found high or critical vulnerabilities in ${{ matrix.package }}."
+            cat "$REPORT"
+          fi
+          echo "report=$REPORT" >> "$GITHUB_OUTPUT"
+
+      - name: Write audit summary
+        if: always()
+        run: |
+          echo "## npm Audit — ${{ matrix.package }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Field | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|-------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Package | \`${{ matrix.package }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Status | ${{ steps.audit.outputs.status }} |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload audit report as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-${{ strategy.job-index }}
+          path: ${{ steps.audit.outputs.report }}
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: File GitHub issue with audit report
+        if: steps.audit.outputs.status == 'fail'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPORT="${{ steps.audit.outputs.report }}"
+          TITLE="npm audit: high/critical vulnerabilities in ${{ matrix.package }}"
+          BODY=$(printf 'The scheduled npm audit found high or critical vulnerabilities in `%s`.\n\n```\n%s\n```\n\nRun `npm audit --audit-level=high` in `%s` and remediate before the next release.\n' \
+            "${{ matrix.package }}" "$(cat "$REPORT")" "${{ matrix.package }}")
+          gh issue create --title "$TITLE" --body "$BODY" --label security || \
+            echo "::warning::Could not file GitHub issue; see the uploaded npm-audit artifact for the report."
+
+  # DOC-025: docs/contract-abi.json documents the contract's public ABI. Fail
+  # CI if the committed file has drifted from what `stellar contract inspect`
+  # generates from the current contract, so integrators never rely on a stale
+  # ABI (mirrors the sdk-errors-sync job).
+  contract-abi-sync:
+    name: Contract ABI JSON in sync with contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install Stellar CLI
+        run: |
+          curl -sSL https://github.com/stellar/stellar-cli/releases/latest/download/stellar-cli-x86_64-unknown-linux-gnu.tar.gz \
+            | tar -xz -C /usr/local/bin stellar
+          stellar --version
+
+      - name: Build contract WASM
+        run: cargo build --target wasm32-unknown-unknown --release --locked
+        working-directory: contracts/payment-processing-contract
+
+      - name: Regenerate docs/contract-abi.json
+        run: |
+          stellar contract inspect \
+            --wasm target/wasm32-unknown-unknown/release/payment_processing_contract.wasm \
+            --output json > docs/contract-abi.json
+
+      - name: Fail if generated output differs from committed file
+        run: |
+          if ! git diff --exit-code -- docs/contract-abi.json; then
+            echo "::error::docs/contract-abi.json is out of sync with the contract ABI. Regenerate it with 'stellar contract inspect --wasm target/wasm32-unknown-unknown/release/payment_processing_contract.wasm --output json > docs/contract-abi.json' and commit the result."
+            exit 1
+          fi

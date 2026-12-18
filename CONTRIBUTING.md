@@ -116,8 +116,21 @@ contract (e.g. `contracts/payment-processing-contract`):
    add at least one success-path test and one failure-path test per new
    error variant. Reuse the `setup()`, `make_order()`, `admins()` helpers
    already defined near the top of `test.rs`.
-6. **`docs/contract-abi.json`** — add the new function's signature, inputs,
-   and outputs so off-chain consumers can discover it.
+6. **`docs/contract-abi.json`** — do **not** edit this file by hand. Regenerate
+   it from the compiled contract so off-chain consumers can discover the new
+   function:
+
+   ```bash
+   cd contracts/payment-processing-contract
+   cargo build --target wasm32-unknown-unknown --release
+   stellar contract inspect \
+     --wasm target/wasm32-unknown-unknown/release/payment_processing_contract.wasm \
+     --output json > ../../docs/contract-abi.json
+   ```
+
+   CI runs an ABI sync check that regenerates the ABI and fails the build if
+   the committed `docs/contract-abi.json` differs from the generated output,
+   so always commit the regenerated file alongside your contract change.
 7. **SDK regeneration** — if `sdk/` is generated from the ABI, re-run its
    generation script (see `sdk/README.md`) so TypeScript/JS clients pick up
    the new method.
@@ -151,8 +164,9 @@ Suppose we want admins to set a merchant's tier:
   ```
 - `test.rs`: add `test_set_merchant_tier_success` and
   `test_set_merchant_tier_unknown_merchant_fails`.
-- `docs/contract-abi.json`: add the `set_merchant_tier` entry with its
-  parameter types.
+- `docs/contract-abi.json`: regenerate it with `stellar contract inspect`
+  (see step 6 above) so the `set_merchant_tier` entry with its parameter
+  types is picked up automatically.
 - Regenerate the SDK client so `client.setMerchantTier(...)` exists.
 
 See the [README](README.md#contributing) for a link back to this guide.
