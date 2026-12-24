@@ -10,6 +10,7 @@ This guide provides instructions for setting up a development environment and wo
 - [Testing](#testing)
 - [Local Network](#local-network)
 - [Docker Compose Health Checks](#docker-compose-health-checks)
+- [Docker Compose Network Topology](#docker-compose-network-topology)
 - [Environment Seeding](#environment-seeding)
 - [Debugging](#debugging)
 - [Common Tasks](#common-tasks)
@@ -49,10 +50,32 @@ bash scripts/seed.sh config/local.toml
 
 ### Prerequisites
 
-- **Rust** (stable) — https://www.rust-lang.org/tools/install
-- **Stellar CLI** — https://developers.stellar.org/docs/tools/stellar-cli
-- **Docker Desktop** — https://www.docker.com/products/docker-desktop
+The following CLI tools are required to build, test, and deploy the contract:
+
+| Tool | Minimum Version | Purpose | Install |
+| --- | --- | --- | --- |
+| `rustup` | 1.27.0 | Rust toolchain manager | https://www.rust-lang.org/tools/install |
+| `cargo` / `rustc` | 1.79.0 (MSRV) | Build and test the contract | https://www.rust-lang.org/tools/install |
+| `node` | 18.0.0 | Run helper scripts (e.g. load tests) | https://nodejs.org/ |
+| `npm` | 9.0.0 | Install Node.js dependencies | https://nodejs.org/ |
+| `stellar` (Stellar CLI) | 21.0.0 | Deploy and invoke contracts | https://developers.stellar.org/docs/tools/stellar-cli |
+
+Optional:
+
+- **Docker Desktop** — https://www.docker.com/products/docker-desktop (required only for the local Stellar network container)
 - **Git** — https://git-scm.com/
+
+> **Note:** `scripts/setup.sh` runs a `check_requirements` function before making any changes. If any required tool is missing or below its minimum version, the script prints the missing/outdated tools and exits non-zero without modifying the environment.
+
+Verify your installations with:
+
+```bash
+rustc --version
+cargo --version
+node --version
+npm --version
+stellar --version
+```
 
 ### Installation
 
@@ -297,6 +320,76 @@ docker compose logs -f postgres indexer webhook
 ```
 
 A healthy stack shows `(healthy)` next to each service in `docker compose ps`. Services still starting show `(health: starting)`, and failing checks show `(unhealthy)`.
+
+## Docker Compose Network Topology
+
+The `docker-compose.yml` stack does **not** rely on the default bridge network. Instead, it defines two explicit, isolated networks so that a compromised service cannot reach unrelated services on arbitrary ports:
+
+| Network    | Purpose                                   | Attached services                          |
+| ---------- | ----------------------------------------- | ------------------------------------------ |
+| `data-net` | Data plane: database and data consumers  | `postgres`, `indexer`, `analytics`         |
+| `web-net`  | Web plane: public-facing HTTP services    | `api`, `webhook`, `frontend`               |
+
+```
+                    ┌──────────────────────────────┐
+                    │           data-net           │
+                    │                              │
+                    │  postgres ◄── indexer        │
+                    │      ▲                       │
+                    │      └──── analytics         │
+                    └──────────────┬───────────────┘
+                                   │
+                                   │  api (only service on both)
+                                   │
+                    ┌──────────────┴───────────────┐
+                    │            web-net           │
+                    │                              │
+                    │  api ◄── webhook             │
+                    │   ▲                          │
+                    │   └──── frontend             │
+                    └──────────────────────────────┘
+```
+
+### Least-Privilege Rationale
+
+Each service is attached only to the network(s) it actually needs:
+
+- **`postgres`** — `data-net` only. It must never be reachable from the public web tier.
+- **`indexer`** — `data-net` only. It reads/writes the database and has no reason to talk to `webhook` or `frontend`.
+- **`analytics`** — `data-net` only. It queries the database and does not serve HTTP traffic.
+- **`webhook`** — `web-net` only. It receives callbacks and must not be able to reach the database directly.
+- **`frontend`** — `web-net` only. It talks to `api` and nothing else.
+- **`api`** — attached to **both** `data-net` and `web-net`. This is intentional: `api` is the only service that bridges the web tier to the database, so it is the single controlled boundary between the two planes.
+
+Because Docker only allows containers to communicate when they share at least one network, the `indexer` cannot reach the `webhook` service (and vice versa), and neither `webhook` nor `frontend` can connect directly to `postgres`.
+
+### Verifying Network Isolation
+
+Confirm the network assignments:
+
+```bash
+# List the networks defined by the stack
+docker network ls | grep pulsar
+
+# Show which networks each container is attached to
+docker inspect --format '{{.Name}}: {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' \
+  $(docker compose ps -q)
+```
+
+Verify that cross-network connections are refused. From inside the `indexer` container, a request to the `webhook` service should fail to resolve/connect:
+
+```bash
+# Should fail: indexer (data-net) -> webhook (web-net)
+docker compose exec indexer sh -c 'nc -zv webhook 3002' || echo "Blocked as expected"
+
+# Should fail: webhook (web-net) -> postgres (data-net)
+docker compose exec webhook sh -c 'nc -zv postgres 5432' || echo "Blocked as expected"
+
+# Should succeed: api (both networks) -> postgres (data-net)
+docker compose exec api sh -c 'nc -zv postgres 5432'
+```
+
+If any of the "should fail" commands succeed, a service has been attached to a network it does not need — review its `networks:` block in `docker-compose.yml`.
 
 ## Environment Seeding
 

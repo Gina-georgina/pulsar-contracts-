@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import nacl from 'tweetnacl';
 
 export interface PaymentOrder {

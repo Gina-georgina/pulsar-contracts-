@@ -386,4 +386,13 @@ pub enum DataKey {
     /// contract upgrade; see `docs/FEATURE_FLAGS.md` for the flag API and
     /// the list of currently recognised flags.
     FeatureFlag(String),
+    /// Optional per-payer daily spend limit for a given token (MISC-047).
+    /// Keyed by `(payer, token)`; value is the maximum cumulative amount the
+    /// payer may spend per ledger day (UTC, derived from ledger timestamp).
+    PayerSpendLimit(Address, Address),
+    /// Cumulative spend for a payer/token on a specific ledger day
+    /// (MISC-047). Keyed by `(payer, token, day)` where `day` is
+    /// `ledger_timestamp / 86_400`. Because the day is part of the key, the
+    /// counter naturally resets at midnight without explicit cleanup.
+    PayerDailySpend(Address, Address, u64),
 }

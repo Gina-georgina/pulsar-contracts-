@@ -32,11 +32,33 @@ Development mode (auto-restart):
 npm run dev
 ```
 
+## API Versioning
+
+All resource routes are versioned under `/api/v1/`. Breaking changes to request or response schemas are introduced as a new version (e.g. `/api/v2/`), with the previous version supported for a 6-month overlap period.
+
+**GET /api**
+
+Meta endpoint listing supported API versions along with their status and deprecation dates.
+
+Example response:
+```json
+{
+  "versions": [
+    {
+      "version": "v1",
+      "status": "current",
+      "deprecated_at": null,
+      "sunset_at": null
+    }
+  ]
+}
+```
+
 ## Endpoints
 
 ### Merchants
 
-**POST /api/merchants**
+**POST /api/v1/merchants**
 
 Register a merchant.
 
@@ -51,13 +73,13 @@ Request body:
 }
 ```
 
-**GET /api/merchants/:id**
+**GET /api/v1/merchants/:id**
 
 Retrieve merchant information.
 
 ### Payments
 
-**POST /api/payments**
+**POST /api/v1/payments**
 
 Process a payment with signature verification.
 
@@ -78,14 +100,14 @@ Request body:
 }
 ```
 
-**GET /api/payments/:id?caller=G...**
+**GET /api/v1/payments/:id?caller=G...**
 
 Retrieve a payment record by order ID.
 
 Query parameters:
 - `caller` (required): Address requesting the record
 
-**GET /api/payments?merchant=G...**
+**GET /api/v1/payments?merchant=G...**
 
 List merchant payment history with filtering/pagination.
 

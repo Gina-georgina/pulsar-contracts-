@@ -81,6 +81,37 @@ your code:
 > rustup component add rustfmt clippy
 > ```
 
+## IDE Setup
+
+The repository ships with editor configuration so that code search, symbol
+indexing, and formatting work out of the box. `rust-analyzer` provides code
+search and symbol indexing across the Rust workspace (contracts and services),
+so make sure it is enabled in your editor.
+
+### VS Code
+
+1. Open the repository root in VS Code.
+2. When prompted, install the recommended extensions — they are listed in
+   `.vscode/extensions.json`:
+   - **rust-analyzer** (`rust-lang.rust-analyzer`) — language server, code
+     search, and symbol indexing for the Rust workspace.
+   - **Even Better TOML** (`tamasfe.even-better-toml`) — schema-aware TOML
+     editing for `Cargo.toml` and config files.
+   - **crates** (`seraydar.crates`) — inline dependency version hints and
+     docs for crates in `Cargo.toml`.
+3. The recommended rust-analyzer settings are committed in
+   `.vscode/settings.json` and are applied automatically when you open the
+   workspace. No manual configuration is required.
+
+### JetBrains / RustRover
+
+1. Open the repository root in RustRover (or IntelliJ IDEA with the Rust
+   plugin).
+2. The committed `.idea/` configuration is picked up automatically, including
+   the Rust toolchain, formatting, and inspection settings.
+3. If your local toolchain differs, adjust it under
+   **Settings → Rust → Toolchain** — do not commit machine-specific paths.
+
 ## Code Standards
 
 - **Formatting**: run `cargo fmt` before committing.

@@ -173,6 +173,120 @@ mod tests {
 
         assert!(cache.get(&key).expect("get should succeed").is_none());
     }
+
+    #[test]
+    fn memory_cache_concurrent_access_is_consistent() {
+        use std::sync::Arc;
+
+        let cache = Arc::new(MemoryCache::new(64));
+        let threads = 8;
+        let ops_per_thread = 100;
+
+        let mut handles = Vec::with_capacity(threads);
+        for t in 0..threads {
+            let cache = Arc::clone(&cache);
+            handles.push(thread::spawn(move || {
+                for i in 0..ops_per_thread {
+                    let key = format!("key:{}:{}", t, i % 16);
+                    let value = format!("value:{}:{}", t, i).into_bytes();
+                    cache.set(key.clone(), value.clone(), 60).expect("set should succeed");
+                    let _ = cache.get(&key).expect("get should succeed");
+                    if i % 5 == 0 {
+                        cache.remove(&key).expect("remove should succeed");
+                    }
+                }
+            }));
+        }
+
+        for handle in handles {
+            handle.join().expect("worker thread should not panic");
+        }
+
+        let metrics = cache.metrics();
+        assert!(metrics.hits + metrics.misses > 0, "metrics should record accesses");
+        assert!(metrics.evictions <= (threads * ops_per_thread) as u64);
+    }
+
+    #[test]
+    fn memory_cache_concurrent_inserts_respect_max_items_and_evictions() {
+        use std::sync::Arc;
+
+        let max_items = 8;
+        let cache = Arc::new(MemoryCache::new(max_items));
+        let threads = 6;
+        let inserts_per_thread = 50;
+
+        let mut handles = Vec::with_capacity(threads);
+        for t in 0..threads {
+            let cache = Arc::clone(&cache);
+            handles.push(thread::spawn(move || {
+                for i in 0..inserts_per_thread {
+                    let key = format!("k:{}:{}", t, i);
+                    cache.set(key, vec![t as u8, i as u8], 60).expect("set should succeed");
+                    let state = cache.state.lock().unwrap();
+                    assert!(
+                        state.store.len() <= max_items,
+                        "store size {} exceeded max_items {}",
+                        state.store.len(),
+                        max_items
+                    );
+                }
+            }));
+        }
+
+        for handle in handles {
+            handle.join().expect("worker thread should not panic");
+        }
+
+        let total_inserts = (threads * inserts_per_thread) as u64;
+        let metrics = cache.metrics();
+        assert_eq!(
+            metrics.evictions,
+            total_inserts - max_items as u64,
+            "evictions should equal total inserts minus max_items"
+        );
+
+        let state = cache.state.lock().unwrap();
+        assert_eq!(state.store.len(), max_items);
+    }
+
+    #[test]
+    fn memory_cache_concurrent_metrics_are_internally_consistent() {
+        use std::sync::Arc;
+
+        let cache = Arc::new(MemoryCache::new(32));
+        let threads = 4;
+        let ops_per_thread = 100;
+
+        let mut handles = Vec::with_capacity(threads);
+        for t in 0..threads {
+            let cache = Arc::clone(&cache);
+            handles.push(thread::spawn(move || {
+                for i in 0..ops_per_thread {
+                    let key = format!("m:{}", i % 8);
+                    if (t + i) % 2 == 0 {
+                        cache.set(key, vec![t as u8], 60).expect("set should succeed");
+                    } else {
+                        let _ = cache.get(&key).expect("get should succeed");
+                    }
+                }
+            }));
+        }
+
+        for handle in handles {
+            handle.join().expect("worker thread should not panic");
+        }
+
+        let metrics = cache.metrics();
+        let total_ops = (threads * ops_per_thread) as u64;
+        assert!(
+            metrics.hits + metrics.misses <= total_ops,
+            "hits + misses ({}) should not exceed total operations ({})",
+            metrics.hits + metrics.misses,
+            total_ops
+        );
+        assert!(metrics.evictions <= total_ops);
+    }
 }
 
 #[cfg(feature = "redis-backend")]

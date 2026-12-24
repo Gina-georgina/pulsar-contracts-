@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Public component exports.
  * Import the CheckoutWidget for merchant integration:

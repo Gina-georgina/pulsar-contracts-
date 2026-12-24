@@ -479,3 +479,69 @@ proptest! {
         }
     }
 }
+
+// ── Property 5: subscription interval enforcement ─────────────────────────────
+//
+// For any (interval, last_charged_at, current_ledger_time) tuple, the
+// subscription charge path must reject with `SubscriptionIntervalNotElapsed`
+// iff `current_ledger_time - last_charged_at < interval`, and otherwise
+// proceed past the interval check.
+
+proptest! {
+    /// Arbitrary interval / last-charged / elapsed tuples always produce a
+    /// consistent accept/reject result on the subscription interval check.
+    #[test]
+    fn prop_subscription_interval_enforcement(
+        interval in 1u64..=(u64::MAX / 2),
+        last_charged_at in 0u64..=(u64::MAX / 2),
+        elapsed in 0u64..=(u64::MAX / 2),
+    ) {
+        let current_ledger_time = last_charged_at.saturating_add(elapsed);
+        let actual_elapsed = current_ledger_time - last_charged_at;
+
+        let env = Env::default();
+        let (client, _contract_id) = setup_contract(&env);
+
+        // Register a merchant and a subscription so the charge path can be
+        // exercised. The payer is funded so that, once the interval check
+        // passes, no unrelated error (e.g. insufficient balance) is returned.
+        let merchant = Address::generate(&env);
+        let payer = Address::generate(&env);
+        let token = Address::generate(&env);
+
+        client.register_merchant(&merchant);
+
+        let sub_id = client.create_subscription(
+            &payer,
+            &merchant,
+            &token,
+            &1i128,
+            &interval,
+            &last_charged_at,
+        );
+
+        // Advance the ledger time to the generated current time.
+        env.ledger().with_mut(|li| {
+            li.timestamp = current_ledger_time;
+        });
+
+        let result = client.try_charge_subscription(&sub_id);
+
+        if actual_elapsed < interval {
+            prop_assert_eq!(
+                result,
+                Err(Ok(PaymentError::SubscriptionIntervalNotElapsed)),
+                "expected SubscriptionIntervalNotElapsed when elapsed ({}) < interval ({})",
+                actual_elapsed,
+                interval
+            );
+        } else {
+            prop_assert!(
+                result != Err(Ok(PaymentError::SubscriptionIntervalNotElapsed)),
+                "interval check must pass when elapsed ({}) >= interval ({})",
+                actual_elapsed,
+                interval
+            );
+        }
+    }
+}

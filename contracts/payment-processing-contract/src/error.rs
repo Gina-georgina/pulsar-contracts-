@@ -82,4 +82,9 @@ pub enum PaymentError {
     /// name is reported in the error context (e.g. `subscriptions_enabled`,
     /// `token_allowlist_enforced`). See `docs/FEATURE_FLAGS.md`.
     FeatureFlagDisabled = 72,
+
+    // Per-payer spend limits (MISC-047)
+    /// The payment would cause the payer to exceed their configured daily
+    /// spend limit for the token. The limit resets at midnight (ledger time).
+    SpendLimitExceeded = 73,
 }
